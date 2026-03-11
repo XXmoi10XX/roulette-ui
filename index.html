@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roulette UI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+
+<body class="bg-black">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useEffect, useRef, useState } = React;
+
+    const TOP_ROW = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36];
+    const MID_ROW = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35];
+    const BOTTOM_ROW = [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34];
+    const WHEEL_ORDER = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
+    const RED_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
+    const MARTINGALE_STEPS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+    const BANKROLL = 10000;
+    const STARTING_BET = 1;
+    const BALL_RADIUS = 198;
+    const POINTER_ANGLE = 0;
+    const SEGMENT_ANGLE = 360 / WHEEL_ORDER.length;
+
+    function getPocketBg(num) {
+      if (num === 0) return "#1c9b4a";
+      return RED_NUMBERS.has(num) ? "#c61d1d" : "#111";
+    }
+
+    function buildWheelGradient() {
+      return `conic-gradient(${WHEEL_ORDER.map((num, index) => {
+        const start = index * SEGMENT_ANGLE;
+        const end = (index + 1) * SEGMENT_ANGLE;
+        return `${getPocketBg(num)} ${start}deg ${end}deg`;
+      }).join(",")})`;
+    }
+
+    const WHEEL_GRADIENT = buildWheelGradient();
+
+    function getColorName(num) {
+      if (num === 0) return "green";
+      return RED_NUMBERS.has(num) ? "red" : "black";
+    }
+
+    function getColorLabel(color) {
+      if (color === "red") return "赤";
+      if (color === "black") return "黒";
+      if (color === "green") return "緑";
+      return "-";
+    }
+
+    function getBetLabel(selectedBet) {
+      if (!selectedBet) return "未選択";
+      if (selectedBet.type === "color") return selectedBet.value === "red" ? "赤" : "黒";
+      return String(selectedBet.value);
+    }
+
+    function spinRoulette() {
+      return Math.floor(Math.random() * 37);
+    }
+
+    function normalizeForwardAngle(angle) {
+      return ((angle % 360) + 360) % 360;
+    }
+
+    function getPocketCenterAngle(num) {
+      const targetIndex = WHEEL_ORDER.indexOf(num);
+      return targetIndex * SEGMENT_ANGLE + SEGMENT_ANGLE / 2;
+    }
+
+    function getWheelTargetRotation(num) {
+      return POINTER_ANGLE - getPocketCenterAngle(num);
+    }
+
+    function getBallTargetRotation(num) {
+      return getPocketCenterAngle(num) - 90;
+    }
+
+    function buildSpinTargets(num, wheelRotation, ballRotation) {
+      const wheelTargetRotation = getWheelTargetRotation(num);
+      const ballTargetRotation = getBallTargetRotation(num);
+
+      return {
+        nextWheelRotation:
+          wheelRotation + 360 * 5 + normalizeForwardAngle(wheelTargetRotation - (wheelRotation % 360)),
+        nextBallRotation:
+          ballRotation + 360 * 7 + normalizeForwardAngle(ballTargetRotation - (ballRotation % 360)),
+      };
+    }
+
+    function getBoardCellClass(n, lastNumber, selectedBet) {
+      const base = `h-16 rounded-md border border-white/20 flex items-center justify-center text-3xl font-bold tracking-tight shadow-inner transition-all duration-300 ${
+        RED_NUMBERS.has(n) ? "bg-red-700 text-white" : "bg-zinc-950 text-white"
+      }`;
+
+      const isHit = lastNumber === n;
+      const isSelected = selectedBet?.type === "number" && selectedBet.value === n;
+
+      return [
+        base,
+        isHit ? "ring-4 ring-amber-300 scale-[1.03] shadow-[0_0_24px_rgba(251,191,36,0.45)]" : "",
+        isSelected ? "outline outline-4 outline-sky-300" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
+
+    function WheelVisual({ wheelRef, ballRef, ballRadius, lastNumber, wheelGlow }) {
+      return (
+        <div className="mb-6 flex items-center justify-center">
+          <div
+            className={[
+              "relative flex aspect-square w-full max-w-[560px] items-center justify-center rounded-full border-[16px] border-zinc-900",
+              "bg-[radial-gradient(circle,_rgba(120,45,20,0.95)_0%,_rgba(84,26,15,0.95)_38%,_rgba(25,25,25,1)_70%,_rgba(5,5,5,1)_100%)]",
+              "shadow-[0_18px_40px_rgba(0,0,0,0.45)] transition-all duration-500",
+              wheelGlow ? "shadow-[0_0_60px_rgba(251,191,36,0.35)]" : "",
+            ].join(" ")}
+          >
+            <div className="absolute left-1/2 top-4 z-30 h-0 w-0 -translate-x-1/2 border-l-[18px] border-r-[18px] border-b-[32px] border-l-transparent border-r-transparent border-b-amber-300 drop-shadow-lg" />
+
+            <div className="relative flex h-[88%] w-[88%] items-center justify-center rounded-full border-[10px] border-zinc-300/30 bg-zinc-900 shadow-inner">
+              <div
+                ref={ballRef}
+                className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-5 w-5 rounded-full border-2 border-white/60 bg-zinc-100 shadow-[0_0_20px_rgba(255,255,255,0.7)]"
+                style={{ transform: `translate(-50%, -50%) rotate(-90deg) translateY(-${ballRadius}px)` }}
+              />
+
+              <div
+                ref={wheelRef}
+                className={[
+                  "h-[82%] w-[82%] rounded-full border-4 border-zinc-100/20 transition-all duration-500",
+                  wheelGlow ? "ring-4 ring-amber-300/40" : "",
+                ].join(" ")}
+                style={{ background: WHEEL_GRADIENT }}
+              >
+                <div className="flex h-full w-full items-center justify-center">
+                  <div className="flex h-[58%] w-[58%] items-center justify-center rounded-full border-8 border-zinc-300/20 bg-[radial-gradient(circle,_rgba(178,77,41,0.95)_0%,_rgba(122,45,24,0.95)_100%)] shadow-inner">
+                    <div className="h-10 w-10 rounded-full bg-zinc-200 shadow-[0_0_18px_rgba(255,255,255,0.35)]" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {lastNumber !== null ? (
+              <div className="absolute bottom-7 left-1/2 -translate-x-1/2 rounded-full border border-amber-300/40 bg-black/55 px-5 py-2 text-lg font-bold text-amber-200 shadow-lg backdrop-blur">
+                当選ポケット: {lastNumber}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    function ResultPanel({ lastNumber, lastColor, resultMessage }) {
+      const headline = lastNumber === null ? "-" : `${lastNumber} / ${getColorLabel(lastColor)}`;
+
+      return (
+        <div className="mb-6 rounded-2xl border border-amber-300/20 bg-black/20 p-4 text-center shadow-inner">
+          <div className="text-sm text-white/60">停止結果</div>
+          <div className="mt-1 text-3xl font-bold">{headline}</div>
+          <div className="mt-2 text-sm text-white/75">{resultMessage}</div>
+          <div className="mt-2 text-xs text-white/50">停止した数字は盤面でも黄色枠で強調表示されます</div>
+        </div>
+      );
+    }
+
+    function StatusPanel({ money, bankroll, winAmount, lossAmount }) {
+      return (
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+            <div className="text-sm text-white/60">所持金</div>
+            <div className="mt-1 text-3xl font-bold">{money.toLocaleString()}億円</div>
+            <div className="text-sm text-white/55">初期値 = {bankroll.toLocaleString()}億円</div>
+          </div>
+
+          <div className="rounded-2xl border border-emerald-400/20 bg-emerald-500/10 p-4">
+            <div className="text-sm text-white/60">勝ち金額</div>
+            <div className="mt-1 text-3xl font-bold text-emerald-300">+{winAmount.toLocaleString()}億円</div>
+          </div>
+
+          <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-4">
+            <div className="text-sm text-white/60">負け金額</div>
+            <div className="mt-1 text-3xl font-bold text-red-300">-{lossAmount.toLocaleString()}億円</div>
+          </div>
+        </div>
+      );
+    }
+
+    function RouletteBoard({ lastNumber, selectedBet, onSelectColor, onSelectNumber }) {
+      const dozenClass =
+        "h-16 rounded-md border border-white/20 bg-emerald-800/90 text-white text-3xl font-semibold flex items-center justify-center shadow-inner";
+      const outsideClass =
+        "h-16 rounded-md border border-white/20 bg-emerald-800/90 text-white text-3xl font-semibold flex items-center justify-center shadow-inner";
+
+      const zeroClasses = [
+        "row-span-3 flex items-center justify-center rounded-xl border border-white/20 text-5xl font-bold shadow-inner transition-all duration-300 bg-emerald-700",
+        lastNumber === 0 ? "ring-4 ring-amber-300 scale-[1.03] shadow-[0_0_24px_rgba(251,191,36,0.45)]" : "",
+        selectedBet?.type === "number" && selectedBet.value === 0 ? "outline outline-4 outline-sky-300" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const redButtonClasses = [
+        "h-16 rounded-md border bg-emerald-900/80 shadow-inner transition hover:scale-[1.01]",
+        selectedBet?.type === "color" && selectedBet.value === "red"
+          ? "border-sky-300 outline outline-4 outline-sky-300/70"
+          : "border-red-300/40",
+      ].join(" ");
+
+      const blackButtonClasses = [
+        "h-16 rounded-md border bg-emerald-900/80 shadow-inner transition hover:scale-[1.01]",
+        selectedBet?.type === "color" && selectedBet.value === "black"
+          ? "border-sky-300 outline outline-4 outline-sky-300/70"
+          : "border-white/20",
+      ].join(" ");
+
+      return (
+        <div className="rounded-[22px] border border-white/15 bg-black/25 p-4 shadow-xl">
+          <div className="grid grid-cols-[72px_repeat(12,minmax(0,1fr))] gap-1">
+            <button onClick={() => onSelectNumber(0)} className={zeroClasses}>0</button>
+
+            {TOP_ROW.map((n) => (
+              <button key={`t-${n}`} onClick={() => onSelectNumber(n)} className={getBoardCellClass(n, lastNumber, selectedBet)}>
+                {n}
+              </button>
+            ))}
+            {MID_ROW.map((n) => (
+              <button key={`m-${n}`} onClick={() => onSelectNumber(n)} className={getBoardCellClass(n, lastNumber, selectedBet)}>
+                {n}
+              </button>
+            ))}
+            {BOTTOM_ROW.map((n) => (
+              <button key={`b-${n}`} onClick={() => onSelectNumber(n)} className={getBoardCellClass(n, lastNumber, selectedBet)}>
+                {n}
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-2 grid grid-cols-3 gap-1">
+            <div className={dozenClass}>1st 12</div>
+            <div className={dozenClass}>2nd 12</div>
+            <div className={dozenClass}>3rd 12</div>
+          </div>
+
+          <div className="mt-2 grid grid-cols-6 gap-1">
+            <div className={outsideClass}>1 - 18</div>
+            <div className={outsideClass}>Even</div>
+            <button onClick={() => onSelectColor("red")} className={redButtonClasses}>
+              <div className="mx-auto h-10 w-16 rotate-45 bg-red-700" />
+            </button>
+            <button onClick={() => onSelectColor("black")} className={blackButtonClasses}>
+              <div className="mx-auto h-10 w-16 rotate-45 bg-zinc-950" />
+            </button>
+            <div className={outsideClass}>Odd</div>
+            <div className={outsideClass}>19 - 36</div>
+          </div>
+        </div>
+      );
+    }
+
+    function MartingalePanel({ martingaleSteps, currentBet, maxLossCount, totalBet, onReset }) {
+      return (
+        <div className="mt-4 grid gap-4 md:grid-cols-3">
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+            <div className="text-sm text-white/60">開始ベット</div>
+            <div className="mt-1 text-3xl font-bold">1億円</div>
+            <div className="mt-2 text-sm text-white/55">勝ったら +1億円 / 負けたら倍額</div>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+            <div className="text-sm text-white/60">マーチンゲール進行</div>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {martingaleSteps.map((v) => (
+                <div
+                  key={v}
+                  className={[
+                    "rounded-xl px-3 py-2 text-center font-bold",
+                    v === currentBet ? "bg-amber-400 text-zinc-950" : "bg-white/10 text-white",
+                  ].join(" ")}
+                >
+                  {v}億
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 text-xs text-white/60">
+              最大 {maxLossCount} 連敗まで想定 / 合計 {totalBet}億 / 最大ベット {martingaleSteps[martingaleSteps.length - 1]}億
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={onReset}
+              className="rounded-2xl border border-white/15 bg-white/10 px-4 py-4 text-xl font-bold text-white shadow-lg transition hover:bg-white/15"
+            >
+              リセット
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    function RouletteUIMockup() {
+      const wheelRef = useRef(null);
+      const ballRef = useRef(null);
+
+      const [money, setMoney] = useState(BANKROLL);
+      const [currentBet, setCurrentBet] = useState(STARTING_BET);
+      const [selectedBet, setSelectedBet] = useState({ type: "color", value: "red" });
+      const [lastNumber, setLastNumber] = useState(null);
+      const [lastColor, setLastColor] = useState("-");
+      const [isSpinning, setIsSpinning] = useState(false);
+      const [wheelRotation, setWheelRotation] = useState(0);
+      const [ballRotation, setBallRotation] = useState(-90);
+      const [resultMessage, setResultMessage] = useState("SPINすると結果が表示されます");
+      const [wheelGlow, setWheelGlow] = useState(false);
+
+      const totalProfit = money - BANKROLL;
+      const winAmount = totalProfit > 0 ? totalProfit : 0;
+      const lossAmount = totalProfit < 0 ? Math.abs(totalProfit) : 0;
+      const totalBet = MARTINGALE_STEPS.reduce((sum, value) => sum + value, 0);
+      const maxLossCount = MARTINGALE_STEPS.length;
+
+      useEffect(() => {
+        if (ballRef.current) {
+          ballRef.current.style.transform = `translate(-50%, -50%) rotate(${ballRotation}deg) translateY(-${BALL_RADIUS}px)`;
+        }
+      }, [ballRotation]);
+
+      function applySpinAnimation(num) {
+        const { nextWheelRotation, nextBallRotation } = buildSpinTargets(num, wheelRotation, ballRotation);
+
+        setWheelRotation(nextWheelRotation);
+        setBallRotation(nextBallRotation);
+        setWheelGlow(false);
+
+        if (wheelRef.current) {
+          wheelRef.current.style.transition = "transform 3.2s cubic-bezier(0.12, 0.82, 0.2, 1)";
+          wheelRef.current.style.transform = `rotate(${nextWheelRotation}deg)`;
+        }
+
+        if (ballRef.current) {
+          ballRef.current.style.transition = "transform 3.05s cubic-bezier(0.08, 0.78, 0.2, 1)";
+          ballRef.current.style.transform = `translate(-50%, -50%) rotate(${nextBallRotation}deg) translateY(-${BALL_RADIUS}px)`;
+        }
+      }
+
+      function resolveSpin(num, landedColor) {
+        const isWin =
+          selectedBet?.type === "color"
+            ? landedColor === selectedBet.value
+            : selectedBet?.type === "number"
+            ? num === selectedBet.value
+            : false;
+
+        setLastNumber(num);
+        setLastColor(landedColor);
+        setResultMessage(`停止位置: ${num} (${getColorLabel(landedColor)}) / ${isWin ? "勝ち" : "負け"}`);
+        setWheelGlow(true);
+
+        if (isWin) {
+          setMoney((prev) => prev + currentBet);
+          setCurrentBet(STARTING_BET);
+        } else {
+          setMoney((prev) => prev - currentBet);
+          setCurrentBet((prev) => prev * 2);
+        }
+
+        setIsSpinning(false);
+      }
+
+      function handleReset() {
+        setMoney(BANKROLL);
+        setCurrentBet(STARTING_BET);
+        setSelectedBet({ type: "color", value: "red" });
+        setLastNumber(null);
+        setLastColor("-");
+        setWheelRotation(0);
+        setBallRotation(-90);
+        setResultMessage("SPINすると結果が表示されます");
+        setIsSpinning(false);
+        setWheelGlow(false);
+
+        if (wheelRef.current) {
+          wheelRef.current.style.transition = "none";
+          wheelRef.current.style.transform = "rotate(0deg)";
+        }
+
+        if (ballRef.current) {
+          ballRef.current.style.transition = "none";
+          ballRef.current.style.transform = `translate(-50%, -50%) rotate(-90deg) translateY(-${BALL_RADIUS}px)`;
+        }
+      }
+
+      function handleSpin() {
+        if (isSpinning || currentBet > money || !selectedBet) return;
+
+        setIsSpinning(true);
+        setResultMessage("ホイールとボールが減速中...");
+
+        const num = spinRoulette();
+        const landedColor = getColorName(num);
+
+        applySpinAnimation(num);
+
+        window.setTimeout(() => {
+          resolveSpin(num, landedColor);
+        }, 3200);
+      }
+
+      return (
+        <div className="min-h-screen bg-[radial-gradient(circle_at_top,_#1b7b43,_#0b3f22_55%,_#072c18)] p-6 text-white">
+          <div className="mx-auto max-w-7xl">
+            <div className="mb-5 flex items-center justify-between gap-4">
+              <div>
+                <h1 className="text-3xl font-bold">ルーレット UI モック</h1>
+                <p className="mt-1 text-sm text-white/70">盤面クリックでベットできる単一ファイル版です。</p>
+              </div>
+              <div className="rounded-2xl border border-white/15 bg-black/20 px-4 py-3 text-right shadow-lg backdrop-blur">
+                <div className="text-xs text-white/60">現在のベット</div>
+                <div className="text-2xl font-bold">{currentBet}億円</div>
+              </div>
+            </div>
+
+            <div className="space-y-6">
+              <div className="rounded-[28px] border border-white/10 bg-black/15 p-6 shadow-2xl backdrop-blur-sm">
+                <WheelVisual
+                  wheelRef={wheelRef}
+                  ballRef={ballRef}
+                  ballRadius={BALL_RADIUS}
+                  lastNumber={lastNumber}
+                  wheelGlow={wheelGlow}
+                />
+
+                <ResultPanel lastNumber={lastNumber} lastColor={lastColor} resultMessage={resultMessage} />
+
+                <StatusPanel money={money} bankroll={BANKROLL} winAmount={winAmount} lossAmount={lossAmount} />
+
+                <RouletteBoard
+                  lastNumber={lastNumber}
+                  selectedBet={selectedBet}
+                  onSelectColor={(color) => setSelectedBet({ type: "color", value: color })}
+                  onSelectNumber={(value) => setSelectedBet({ type: "number", value })}
+                />
+
+                <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <div className="mb-2 text-sm text-white/60">ベットは上の盤面をクリックして選択します</div>
+                  <div className="mb-4 text-lg font-bold text-white/90">現在の選択: {getBetLabel(selectedBet)}</div>
+                  <button
+                    onClick={handleSpin}
+                    disabled={isSpinning || currentBet > money || !selectedBet}
+                    className="w-full rounded-2xl bg-amber-400 px-5 py-5 text-2xl font-black text-zinc-950 shadow-[0_10px_24px_rgba(251,191,36,0.35)] transition hover:translate-y-[-1px] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {!selectedBet ? "ベット未選択" : currentBet > money ? "ベット不可" : isSpinning ? "SPIN中..." : "SPIN"}
+                  </button>
+                </div>
+
+                <MartingalePanel
+                  martingaleSteps={MARTINGALE_STEPS}
+                  currentBet={currentBet}
+                  maxLossCount={maxLossCount}
+                  totalBet={totalBet}
+                  onReset={handleReset}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<RouletteUIMockup />);
+  </script>
+</body>
+</html>
